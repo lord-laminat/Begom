@@ -121,13 +121,14 @@ resource "libvirt_domain" "worker" {
   devices = {
     disks = [
       {
-        source = { volume = { pool = libvirt_volume.root[each.key].pool, volume = libvirt_volume.root[each.key].name } }
+        # virt-aa-helper resolves the backing chain only for a file source.
+        source = { file = { file = libvirt_volume.root[each.key].path } }
         driver = { type = "qcow2" }
         target = { dev = "vda", bus = "virtio" }
       },
       {
         device = "cdrom"
-        source = { volume = { pool = libvirt_volume.seed[each.key].pool, volume = libvirt_volume.seed[each.key].name } }
+        source = { file = { file = libvirt_volume.seed[each.key].path } }
         target = { dev = "sda", bus = "sata" }
       }
     ]

@@ -44,6 +44,8 @@ NFS-Ganesha запускается автоматически в Compose с ра
 
 На хосте установите Terraform, QEMU/KVM, libvirt и SSH-клиент. Для Ubuntu нужны пакеты `qemu-system-x86`, `qemu-utils`, `libvirt-daemon-system`, `libvirt-clients`, `dnsmasq-base`. Запустите libvirt и предоставьте текущему пользователю доступ к нему. Проверьте отсутствие конфликта сети `192.168.118.0/24`.
 
+Terraform подключает диски по прямому файловому пути: так AppArmor в Ubuntu получает всю цепочку backing images. Это учитывает [ошибку обработки ссылок pool/volume](https://github.com/dmacvicar/terraform-provider-libvirt/issues/1354). Базовый публичный образ имеет права `0644`; диски ВМ остаются под управлением libvirt.
+
 ```sh
 mkdir -p .local-vm-ops
 chmod 700 .local-vm-ops
