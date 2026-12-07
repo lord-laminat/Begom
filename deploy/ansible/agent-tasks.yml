@@ -14,7 +14,8 @@
 - ansible.builtin.user: {name: begom-admin, shell: /bin/sh, create_home: true, groups: systemd-journal, append: true}
 - ansible.builtin.file: {path: /home/begom-admin/.ssh, state: directory, owner: begom-admin, mode: '0700'}
 - ansible.builtin.copy:
-    content: 'restrict,command="/usr/local/libexec/begom-node-helper ssh" {{ lookup("ansible.builtin.file", begom_bundle + "/secrets/" + inventory_hostname + "-ssh-client.pub") }}\n'
+    content: |
+      restrict,command="/usr/local/libexec/begom-node-helper ssh" {{ lookup("ansible.builtin.file", begom_bundle + "/secrets/" + inventory_hostname + "-ssh-client.pub") }}
     dest: /home/begom-admin/.ssh/authorized_keys
     owner: begom-admin
     mode: '0600'

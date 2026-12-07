@@ -102,6 +102,21 @@ try:
             if index == 0:
                 install(worker, wrong_password=True)
             install(worker)
+            for action, label in ([('check', 'Проверить SSH'), ('restart', 'Перезапустить')]
+                                  if index == 0 else [('check', 'Проверить SSH')]):
+                route = '/workers/'+worker['worker_id']+'/actions'
+                before = {item['action_id'] for item in api(route)['actions']}
+                page.locator('[data-worker-id="'+worker['worker_id']+'"]').get_by_role(
+                    'button', name=label, exact=True).click()
+                deadline = time.monotonic()+60
+                while time.monotonic() < deadline:
+                    actions = [item for item in api(route)['actions'] if item['action_id'] not in before]
+                    if actions and actions[0]['state'] in ['completed', 'failed']:
+                        check(worker['worker_id']+'_management_ssh_'+action, actions[0]['state'] == 'completed')
+                        break
+                    page.wait_for_timeout(500)
+                else:
+                    raise TimeoutError('management SSH check did not complete')
         snapshot = api('/snapshot')
         check('three_remote_workers_online', len([w for w in snapshot['workers'] if w['online']]) == 3)
         check('all_worker_storage_healthy', all(w['metrics']['storage_healthy'] for w in snapshot['workers']))

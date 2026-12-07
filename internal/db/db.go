@@ -24,7 +24,7 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-const SchemaVersion = 6
+const SchemaVersion = 7
 
 type Store struct {
 	Pool        *pgxpool.Pool
