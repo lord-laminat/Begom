@@ -81,6 +81,10 @@ try:
                 attempts = [item for item in api('/workers/'+worker['worker_id']+'/deployments')['deployments'] if item['deployment_id'] not in before]
                 if attempts and attempts[0]['state'] in ['completed', 'failed']:
                     attempt = attempts[0]
+                    report.setdefault('deployments', []).append({
+                        'worker_id': worker['worker_id'], 'state': attempt['state'],
+                        'error_code': attempt['error_code'],
+                    })
                     check(worker['worker_id']+('_wrong_password_rejected' if wrong_password else '_installed'),
                           attempt['state'] == ('failed' if wrong_password else 'completed'))
                     if not wrong_password:
