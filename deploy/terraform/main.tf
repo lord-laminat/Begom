@@ -54,13 +54,14 @@ resource "libvirt_network" "workers" {
 resource "libvirt_pool" "workers" {
   name   = "begom-workers"
   type   = "dir"
-  target = { path = "/var/lib/libvirt/images/begom-workers" }
+  target = { path = "/var/lib/libvirt/images/begom-workers", permissions = { mode = "0755" } }
 }
 
 resource "libvirt_volume" "ubuntu" {
-  name   = "ubuntu-base.qcow2"
-  pool   = libvirt_pool.workers.name
-  target = { format = { type = "qcow2" } }
+  name = "ubuntu-base.qcow2"
+  pool = libvirt_pool.workers.name
+  # This is the unmodified public image shared read-only by three QEMU users.
+  target = { format = { type = "qcow2" }, permissions = { mode = "0644" } }
   create = { content = { url = var.ubuntu_image } }
 }
 
