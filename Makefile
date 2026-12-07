@@ -1,7 +1,7 @@
 export GOCACHE ?= /tmp/begom-go-build
 export GOMODCACHE ?= /tmp/begom-go-mod
 GO ?= go
-BINS := coordinator agent begomctl mockdonor node-helper
+BINS := coordinator agent begomctl mockdonor node-helper provisioner
 
 .PHONY: build test vet check integration init up down status logs acceptance fmt-check
 build:
@@ -17,14 +17,14 @@ check: fmt-check vet test build
 integration:
 	$(GO) test -race -tags integration ./tests/integration/... -count=1 -timeout=10m
 init:
-	bash deploy/local-v2.sh init
+	docker compose run --rm initialize
 up:
-	bash deploy/local-v2.sh up
+	docker compose up -d --build --wait --wait-timeout 240
 down:
-	bash deploy/local-v2.sh down
+	docker compose down
 status:
-	bash deploy/local-v2.sh status
+	docker compose ps -a
 logs:
-	bash deploy/local-v2.sh logs
+	docker compose logs --tail 100
 acceptance:
 	bash deploy/local-v2.sh acceptance

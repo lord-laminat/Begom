@@ -177,32 +177,41 @@ func MkdirAll(root *os.Root, p string, mode os.FileMode) error {
 	if !ValidPath(p) {
 		return fmt.Errorf("invalid storage path")
 	}
+
 	current := ""
 	for _, part := range strings.Split(p, "/") {
 		current = path.Join(current, part)
-		if e := root.Mkdir(current, mode); e == nil {
-			st, se := root.Lstat(current)
-			if se != nil {
-				return se
-			}
-			// Keep the inherited publisher group on every nested NFS directory.
-			// Clearing setgid here makes grandchildren belong to the agent's
-			// primary group and prevents the publisher from reading the stage.
-			if e = root.Chmod(current, mode|(st.Mode()&os.ModeSetgid)); e != nil {
-				return e
-			}
-		} else if errors.Is(e, os.ErrExist) {
-			st, se := root.Lstat(current)
-			if se != nil {
-				return se
-			}
+		// NFS servers may check write access before reporting EEXIST. Traversing
+		// existing parents must work even when only the worker's own stage is writable.
+		st, err := root.Lstat(current)
+		if err == nil {
 			if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 				return errors.New("storage directory is not a real directory")
 			}
-		} else {
-			return e
+			continue
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		err = root.Mkdir(current, mode)
+		created := err == nil
+		if err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		st, err = root.Lstat(current)
+		if err != nil {
+			return err
+		}
+		if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+			return errors.New("storage directory is not a real directory")
+		}
+		if created && st.Mode().Perm() != mode.Perm() {
+			if err = root.Chmod(current, mode|(st.Mode()&os.ModeSetgid)); err != nil {
+				return err
+			}
 		}
 	}
+
 	return nil
 }
 func StatRegular(root *os.Root, p string) (os.FileInfo, error) {

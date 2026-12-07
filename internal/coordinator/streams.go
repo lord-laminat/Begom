@@ -249,6 +249,16 @@ func (s *Server) action(w http.ResponseWriter, r *http.Request, u auth.User) {
 	}
 	var actionID string
 	committed := s.mutate(w, r, u.ID, b, func(tx pgx.Tx) (any, int, error) {
+		if _, err := tx.Exec(r.Context(), "SELECT id FROM workers WHERE id=$1 FOR UPDATE", worker.ID); err != nil {
+			return nil, 0, err
+		}
+		var installing bool
+		if err := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM worker_deployments WHERE worker_id=$1 AND state IN ('pending','installing','registering'))", worker.ID).Scan(&installing); err != nil {
+			return nil, 0, err
+		}
+		if installing {
+			return nil, 0, db.Conflict("deployment_in_progress")
+		}
 		actionID = model.NewID()
 		_, e := tx.Exec(r.Context(), "INSERT INTO worker_actions(id,worker_id,actor_id,action,state) VALUES($1,$2,$3,$4,'pending')", actionID, worker.ID, u.ID, in.Action)
 		if e != nil {

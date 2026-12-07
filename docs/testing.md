@@ -11,7 +11,7 @@ git diff --exit-code -- docs/openapi.json
 docker compose config --quiet
 ```
 
-`make check` включает форматирование, `go vet`, `go test -race ./...` и пять бинарников. Если среда запрещает запись в домашний кэш, Makefile использует `/tmp/begom-go-build` и `/tmp/begom-go-mod`. Для отдельных Go-команд задайте те же переменные. Go-тесты HTTP требуют разрешённых loopback-сокетов.
+`make check` включает форматирование, `go vet`, `go test -race ./...` и шесть бинарников. Если среда запрещает запись в домашний кэш, Makefile использует `/tmp/begom-go-build` и `/tmp/begom-go-mod`. Для отдельных Go-команд задайте те же переменные. Go-тесты HTTP требуют разрешённых loopback-сокетов.
 
 Для интеграции предоставьте **одноразовый PostgreSQL 18**. Пример отдельного контейнера без постоянного тома:
 
@@ -105,3 +105,12 @@ python3 tests/kinescope/browser.py --config .local-v2-kinescope/client.json --ou
 `tests/backup/run.py --isolated-kinescope` разрешает согласованный snapshot и восстановление только в новую БД `begom_restore_*` и новый каталог на отдельном Kinescope-стенде. Использование этого флага должно быть явным; ни исходная БД, ни каталог опубликованных файлов не заменяются. На GitHub это одноразовая среда runner.
 
 Для проверки фактического воспроизведения сквозной CI использует `--channel chrome`. Выбор канала с медиакодеками соответствует [рекомендации Playwright](https://playwright.dev/python/docs/browsers#media-codecs). В локальном протоколе указан фактически использованный Chromium 153; Chrome-канал CI ещё должен выполниться после снятия billing-блокировки GitHub.
+
+
+## Установка удалённых агентов из основного интерфейса
+
+На свежем основном профиле выполните `docker compose up`. Создайте три ВМ по инструкции установки. Сценарий `tests/deployment/prepare.py` подготавливает закрытый inventory для приёмки, включает парольный вход на первой тестовой ВМ и ожидает cloud-init. `tests/deployment/run.py` входит в интерфейс, проверяет пустой список серверов, отказ с неверным паролем, повторную установку, вход по ключу и регистрацию всех трёх удалённых агентов. Для продолжения прерванного теста предусмотрен `--resume`.
+
+Сценариям нужны Playwright из `tests/browser/requirements.txt`, Chrome, конфигурация клиента с CA и файлом пароля администратора, ключ доступа к тестовым ВМ. Inventory содержит `coordinator_host` и список `workers`, у каждого — `worker_id`, `host`, `port`, `user` и путь `password_file` либо `private_key_file`. Файлы доступов и inventory храните вне Git. Отчёт и снимок карточек серверов сохраняются в `artifacts/deployment`.
+
+После установки выполните `tests/kinescope/run.py` и `tests/kinescope/browser.py` с тем же client config. CI job `remote-agents` воспроизводит создание ВМ, запуск основного Compose и этот сценарий на отдельном runner.

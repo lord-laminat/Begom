@@ -10,6 +10,8 @@ flowchart TB
     loki[Loki]
     grafana["Grafana: administrator"]
     c --> sql
+    c -->|"асинхронная установка"| provisioner["Ansible provisioner"]
+    provisioner -->|"SSH по доступам администратора"| workers
     c -->|"verified TLS"| bao
     fluent --> loki
     grafana --> prom
@@ -23,8 +25,8 @@ flowchart TB
   end
   c <-->|"mTLS + Agent-Session / heartbeat / control WSS"| a1 & a2 & a3
   c -->|"SSH: pinned host key"| helper
-  a1 & a2 & a3 -->|"one C6 permit per HTTP hop"| donor["Kinescope public downloadLink / isolated mock"]
-  a1 & a2 & a3 -->|"own staging only: NFSv4 krb5p"| nas["NAS: staging / publishing / published / quarantine"]
+  a1 & a2 & a3 -->|"one C6 permit per HTTP hop"| donor["Kinescope public downloadLink"]
+  a1 & a2 & a3 -->|"own staging only: NFSv4"| nas["Compose NFS-Ganesha: staging / publishing / published / quarantine"]
   c -->|"publisher identity: verify / copy / atomic rename"| nas
   nas -->|"published only, read-only identity"| nginx
   nas -->|"read-only backup principal"| backup["Independent backup node: SQL snapshot + manifest + restic"]

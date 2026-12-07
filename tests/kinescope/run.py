@@ -16,6 +16,7 @@ from pathlib import Path
 p=argparse.ArgumentParser()
 p.add_argument('--config',default='.local-v2-kinescope/client.json')
 p.add_argument('--id',default='203613411')
+p.add_argument('--worker',action='append',default=[],help='Select a registered worker for this acceptance run')
 p.add_argument('--output',default='artifacts/v2/kinescope')
 p.add_argument('--max-file-mib',type=int,default=128)
 args=p.parse_args()
@@ -46,6 +47,9 @@ try:
     check('real_donor',snapshot['source_profile']['source_id']=='kinescope' and not snapshot['source_profile']['mock'])
     nodes=[w['worker_id'] for w in snapshot['workers'] if w['online']]
     check('three_agents',len(nodes)==3)
+    if args.worker:
+        check('selected_workers_online',set(args.worker).issubset(nodes))
+        nodes=list(dict.fromkeys(args.worker))
     config={'worker_ids':nodes,'threads_default':1,'block_size':1,'max_file_bytes':args.max_file_mib<<20,'http_timeout_ms':60000,'retry_policy':{'max_retries':4},'limits':{'rps':1,'connections':1}}
     scan=api('/jobs','POST',{'kind':'discovery','config':dict(config,range_text='['+args.id+','+args.id+']')})['job_id']
     report['discovery_job_id']=scan;api('/jobs/'+scan+'/start','POST',{});completed(scan,180)

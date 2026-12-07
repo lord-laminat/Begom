@@ -4,6 +4,8 @@ No donor replacement or fault injection. The numeric example must still permit
 downloads. Reports exclude credentials, signed URLs and terminal contents.
 """
 import argparse
+import base64
+import subprocess
 import hashlib
 import json
 import time
@@ -39,7 +41,11 @@ def check(name, ok, observed=None):
 
 try:
     with sync_playwright() as pw:
-        options = {'headless': True, 'args': ['--no-sandbox']}
+        certificate = Path(cfg['ca']).parent / 'web.crt'
+        public_key = subprocess.run(['openssl', 'x509', '-in', str(certificate), '-pubkey', '-noout'], check=True, capture_output=True).stdout
+        public_der = subprocess.run(['openssl', 'pkey', '-pubin', '-outform', 'DER'], input=public_key, check=True, capture_output=True).stdout
+        pin = base64.b64encode(hashlib.sha256(public_der).digest()).decode()
+        options = {'headless': True, 'args': ['--no-sandbox', '--ignore-certificate-errors-spki-list='+pin]}
         if args.executable:
             options['executable_path'] = args.executable
         if args.channel:
@@ -157,6 +163,8 @@ try:
         with page.expect_download(timeout=30000) as pending:
             page.locator('#watch-download').click()
         saved = pending.value
+        failure = saved.failure()
+        check('browser_download_finished', failure is None, failure)
         path = Path(saved.path())
         with path.open('rb') as contents:
             digest = hashlib.file_digest(contents, 'sha256').hexdigest()
@@ -201,7 +209,7 @@ try:
         command("printf 'REAL_INTERRUPT_%s\\n' OK")
         terminal_wait('REAL_INTERRUPT_OK')
         check('real_profile_terminal_CtrlC', True)
-        command("test ! -r /run/secrets/agent.key && printf 'AGENT_SECRETS_%s\\n' CLOSED; sudo -n true || printf 'SUDO_%s\\n' DENIED")
+        command("test ! -r /run/secrets/agent.key && test ! -r /etc/begom/agent.key && printf 'AGENT_SECRETS_%s\\n' CLOSED; sudo -n true || printf 'SUDO_%s\\n' DENIED")
         terminal_wait('AGENT_SECRETS_CLOSED')
         terminal_wait('SUDO_DENIED')
         check('real_profile_no_sudo_or_agent_secrets', True)

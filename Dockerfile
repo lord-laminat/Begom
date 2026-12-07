@@ -4,7 +4,7 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 RUN --mount=type=cache,target=/root/.cache/go-build --mount=type=cache,target=/go/pkg/mod \
-    for app in coordinator agent begomctl mockdonor node-helper; do \
+    for app in coordinator agent begomctl mockdonor node-helper provisioner; do \
       CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/$app ./cmd/$app || exit; \
     done
 
@@ -48,3 +48,15 @@ COPY --from=build /out/ /usr/local/bin/
 COPY deploy/ssh/terminal-sshd.conf /etc/begom/terminal-sshd.conf
 COPY deploy/ssh/start-worker.sh /usr/local/bin/start-worker
 ENTRYPOINT ["/bin/bash", "/usr/local/bin/start-worker"]
+
+FROM python:3.14-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d AS provisioner
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends acl openssh-client sshpass \
+    && python3 -m venv /opt/ansible && rm -rf /var/lib/apt/lists/*
+COPY deploy/ansible/requirements.txt /tmp/ansible-requirements.txt
+RUN /opt/ansible/bin/pip install --no-cache-dir -r /tmp/ansible-requirements.txt
+COPY deploy/ansible /opt/begom/ansible
+COPY deploy/ssh /opt/begom/ssh
+COPY --from=build /out/ /usr/local/bin/
+ENV PATH="/opt/ansible/bin:${PATH}"
+ENTRYPOINT ["/usr/local/bin/provisioner"]

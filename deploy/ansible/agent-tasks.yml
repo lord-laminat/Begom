@@ -3,13 +3,13 @@
 - ansible.builtin.file: {src: /opt/begom/releases/2.0.0, dest: /opt/begom/current, state: link, force: false}
 - ansible.builtin.copy: {src: '{{ begom_binaries }}/node-helper', dest: /usr/local/libexec/begom-node-helper, mode: '0755'}
 - ansible.builtin.copy: {src: '{{ begom_bundle }}/secrets/package.pub', dest: /etc/begom/package.pub, mode: '0444'}
-- ansible.builtin.copy: {src: '{{ begom_bundle }}/config/{{ inventory_hostname }}.json', dest: /etc/begom/agent.json, owner: 'begom-{{ inventory_hostname }}', mode: '0400'}
+- ansible.builtin.copy: {src: '{{ begom_bundle }}/config/{{ inventory_hostname }}.json', dest: /etc/begom/agent.json, owner: '{{ begom_service_user | default("begom-" + inventory_hostname) }}', mode: '0400'}
 - ansible.builtin.copy:
-    src: '{{ begom_bundle }}/secrets/{{ inventory_hostname }}-{{ item.src }}'
+    src: '{{ begom_bundle }}/secrets/{{ inventory_hostname }}{{ item.suffix }}'
     dest: '/etc/begom/{{ item.dest }}'
-    owner: 'begom-{{ inventory_hostname }}'
+    owner: '{{ begom_service_user | default("begom-" + inventory_hostname) }}'
     mode: '0400'
-  loop: [{src: role-id, dest: role-id}, {src: secret-id, dest: secret-id}, {src: key, dest: agent.key}, {src: crt, dest: agent.crt}]
+  loop: [{suffix: -role-id, dest: role-id}, {suffix: -secret-id, dest: secret-id}, {suffix: .key, dest: agent.key}, {suffix: .crt, dest: agent.crt}]
   no_log: true
 - ansible.builtin.user: {name: begom-admin, shell: /bin/sh, create_home: true, groups: systemd-journal, append: true}
 - ansible.builtin.file: {path: /home/begom-admin/.ssh, state: directory, owner: begom-admin, mode: '0700'}
@@ -82,4 +82,9 @@
 - ansible.builtin.systemd_service: {name: begom-terminal, daemon_reload: true, enabled: true, state: started}
 
 - ansible.builtin.template: {src: begom-agent.service.j2, dest: /etc/systemd/system/begom-agent.service, mode: '0644'}
-- ansible.builtin.systemd_service: {name: begom-agent, daemon_reload: true, enabled: true, state: started}
+- name: Start the agent after its NFS mount is available
+  ansible.builtin.systemd_service: {name: begom-agent, daemon_reload: true, enabled: true, state: started}
+  register: begom_agent_started
+  until: begom_agent_started is succeeded
+  retries: 5
+  delay: 3

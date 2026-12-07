@@ -31,10 +31,12 @@ jobs:
       - run: make check
       - run: make integration
       - run: go run ./tools/openapi && git diff --exit-code -- docs/openapi.json
-      - run: docker compose config --quiet
+      - run: docker compose -f docker-compose.yml config --quiet
+      - run: docker compose -f docker-compose.legacy.yml config --quiet
       - run: python3 -m pip install -r deploy/ansible/requirements.txt
       - run: python3 tests/deploy/render.py
       - run: ansible-playbook --syntax-check -i deploy/ansible/inventory.example.yml deploy/ansible/site.yml
+      - run: ansible-playbook --syntax-check -i deploy/ansible/inventory.example.yml deploy/ansible/remote-agent.yml
   stand:
     # Avoid two downloads from the public donor for a feature push and its PR.
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'
@@ -43,7 +45,7 @@ jobs:
     env:
       GOCACHE: /tmp/begom-go-build
       GOMODCACHE: /tmp/begom-go-mod
-      COMPOSE_FILE: docker-compose.yml:deploy/compose.kinescope.yml:deploy/compose.v2.yml
+      COMPOSE_FILE: docker-compose.legacy.yml:deploy/compose.kinescope.yml:deploy/compose.v2.yml
       BEGOM_PUBLIC_ORIGIN: https://localhost:8443
     steps:
       - uses: actions/checkout@v4.3.0
@@ -74,3 +76,63 @@ jobs:
       - name: Stop containers and preserve volumes until runner cleanup
         if: always()
         run: docker compose down
+
+  remote-agents:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'
+    needs: [go, stand]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4.3.0
+        with: {persist-credentials: false}
+      - name: Install QEMU, libvirt and Terraform
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients dnsmasq-base unzip
+          sudo systemctl enable --now libvirtd
+          curl -fsSL https://releases.hashicorp.com/terraform/1.14.4/terraform_1.14.4_linux_amd64.zip -o /tmp/terraform.zip
+          curl -fsSL https://releases.hashicorp.com/terraform/1.14.4/terraform_1.14.4_SHA256SUMS -o /tmp/terraform-sha256
+          cd /tmp
+          awk '/terraform_1.14.4_linux_amd64.zip$/ {print $1 "  terraform.zip"}' terraform-sha256 | sha256sum -c -
+          unzip -o terraform.zip terraform
+          sudo install -m 0755 terraform /usr/local/bin/terraform
+      - name: Create three Ubuntu VMs
+        run: |
+          mkdir -p .local-vm-ops artifacts/deployment
+          ssh-keygen -q -t ed25519 -N '' -f "$PWD/.local-vm-ops/id_ed25519"
+          export TF_VAR_ssh_public_key_path="$PWD/.local-vm-ops/id_ed25519.pub"
+          sudo -E terraform -chdir=deploy/terraform init
+          sudo -E terraform -chdir=deploy/terraform apply -auto-approve
+      - name: Start the primary Compose profile from empty state
+        run: docker compose up -d --build --wait --wait-timeout 240
+      - name: Prepare browser acceptance
+        run: |
+          python3 -m pip install -r tests/browser/requirements.txt
+          python3 -m playwright install --with-deps chrome
+          docker compose exec -T provisioner cat /state/profile/client-password > .local-vm-ops/password
+          docker compose cp provisioner:/state/profile/secrets/ca.crt .local-vm-ops/ca.crt
+          docker compose cp provisioner:/state/profile/secrets/web.crt .local-vm-ops/web.crt
+          python3 - <<'PYCLIENT'
+          import json
+          from pathlib import Path
+          root=Path('.local-vm-ops').resolve()
+          (root/'password').chmod(0o600)
+          (root/'client.json').write_text(json.dumps({'url':'https://localhost:8443','ca':str(root/'ca.crt'),'username':'admin','password_file':str(root/'password')}))
+          PYCLIENT
+          python3 tests/deployment/prepare.py --private-key .local-vm-ops/id_ed25519 --output .local-vm-ops
+      - name: Install remote agents through the web interface
+        run: python3 tests/deployment/run.py --config .local-vm-ops/client.json --inventory .local-vm-ops/inventory.json --executable /opt/google/chrome/chrome --output artifacts/deployment
+      - name: Verify real Kinescope download and playback
+        run: |
+          python3 tests/kinescope/run.py --config .local-vm-ops/client.json --output artifacts/remote-kinescope
+          python3 tests/kinescope/browser.py --config .local-vm-ops/client.json --channel chrome --output artifacts/remote-browser
+      - name: Save actual acceptance reports
+        if: always()
+        uses: actions/upload-artifact@v4.6.2
+        with: {name: begom-remote-agent-protocols, path: artifacts/, if-no-files-found: ignore}
+      - name: Stop the disposable stand
+        if: always()
+        run: |
+          docker compose down
+          export TF_VAR_ssh_public_key_path="$PWD/.local-vm-ops/id_ed25519.pub"
+          sudo -E terraform -chdir=deploy/terraform destroy -auto-approve

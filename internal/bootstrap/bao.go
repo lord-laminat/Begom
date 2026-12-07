@@ -179,14 +179,28 @@ func BaoInit(ctx context.Context, dir, endpoint string) error {
 		}
 	}
 	roles := map[string]string{"coordinator": "begom/coordinator", "backup": "begom/backup"}
-	for i := 1; i <= 3; i++ {
-		id := fmt.Sprintf("worker-%d", i)
-		roles[id] = "begom/agents/" + id
+	var deploymentProfile Profile
+	if config.Read(filepath.Join(dir, "bootstrap/profile.json"), &deploymentProfile) == nil && deploymentProfile.Standalone {
+		roles["provisioner"] = "begom/provisioner"
+	}
+	var coordinatorConfig config.Coordinator
+	if e := config.Read(filepath.Join(dir, "config/coordinator.json"), &coordinatorConfig); e != nil {
+		return e
+	}
+	for _, worker := range coordinatorConfig.Workers {
+		roles[worker.ID] = "begom/agents/" + worker.ID
 	}
 	for role, prefix := range roles {
 		policy := fmt.Sprintf("path \"secret/data/%s/*\" { capabilities = [\"read\"] }", prefix)
 		if role == "coordinator" {
 			policy = fmt.Sprintf("path \"secret/data/%s/*\" { capabilities = [\"create\",\"update\",\"read\"] }\npath \"secret/data/begom/agents/+/tls\" { capabilities = [\"create\",\"update\",\"read\"] }", prefix)
+		}
+		if role == "provisioner" {
+			policy = `path "secret/data/begom/agents/+/tls" { capabilities = ["create","update","read"] }
+path "secret/data/begom/coordinator/ssh/*" { capabilities = ["create","update","read"] }
+path "secret/data/begom/coordinator/terminal/*" { capabilities = ["create","update","read"] }
+path "sys/policies/acl/begom-agent-*" { capabilities = ["create","update","read"] }
+path "auth/approle/role/begom-agent-*" { capabilities = ["create","update","read"] }`
 		}
 		if e = api.call(ctx, "PUT", "/v1/sys/policies/acl/begom-"+role, map[string]string{"policy": policy}, nil); e != nil {
 			return e
@@ -216,12 +230,16 @@ func BaoInit(ctx context.Context, dir, endpoint string) error {
 				return e
 			}
 			if os.Geteuid() == 0 {
-				if e = os.Chown(p, 10000, 10000); e != nil {
+				uid, gid := 10000, 10000
+				if role == "provisioner" {
+					uid, gid = 0, 0
+				}
+				if e = os.Chown(p, uid, gid); e != nil {
 					return e
 				}
 			}
 		}
-		if role != "backup" {
+		if role != "backup" && role != "provisioner" {
 			name := role
 			cert, e := os.ReadFile(filepath.Join(dir, "secrets", name+".crt"))
 			if e != nil {

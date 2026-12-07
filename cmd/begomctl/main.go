@@ -42,6 +42,8 @@ func run(args []string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	switch args[0] {
+	case "prepare-service":
+		return bootstrap.PrepareService("/state/profile")
 	case "renew-leaf":
 		dir, name := ".local", "web"
 		if e := flags(args[0], args[1:], func(f *flag.FlagSet) {

@@ -8,6 +8,7 @@ import (
 	"github.com/rychkin/Begom/internal/auth"
 	"github.com/rychkin/Begom/internal/db"
 	"github.com/rychkin/Begom/internal/model"
+	"github.com/rychkin/Begom/internal/provisioning"
 	"os"
 	"reflect"
 	"regexp"
@@ -102,6 +103,12 @@ func main() {
 	schemas["CreateJob"].(obj)["required"] = []string{"kind", "config"}
 	schemas["CreateJob"].(obj)["properties"].(obj)["kind"] = obj{"type": "string", "enum": []string{model.Discovery, model.Download}}
 	schemas["Empty"] = object(obj{})
+	schema(reflect.TypeFor[provisioning.Credentials]())
+	for _, field := range []string{"password", "private_key", "passphrase", "sudo_password"} {
+		schemas["Credentials"].(obj)["properties"].(obj)[field].(obj)["writeOnly"] = true
+	}
+	schemas["SSHProbe"] = object(obj{"host": str(), "port": obj{"type": "integer", "minimum": 1, "maximum": 65535}, "user": str()})
+	schemas["SSHProbe"].(obj)["required"] = []string{"host", "port"}
 	schemas["Login"] = object(obj{"username": str(), "password": obj{"type": "string", "writeOnly": true}})
 	schemas["Session"] = object(obj{"user": ref("User"), "csrf_token": str()})
 	schemas["JobCreated"] = object(obj{"job_id": str(), "run_id": str(), "config_version": obj{"type": "integer"}, "state": str(), "kind": str(), "selection_count": obj{"type": "integer"}, "range": ref("Range"), "config": ref("JobConfig")})
@@ -149,6 +156,9 @@ GET|/api/jobs/{jobId}/events||Events|200|view|Events with worker_id/status/from/
 GET|/api/jobs/{jobId}/export||Items|200|view|Stream all filtered results as CSV or JSON; format required, after optional
 GET|/api/jobs/{jobId}/access||Acknowledgement|200|manage|List assignment ACL
 PUT|/api/jobs/{jobId}/access|ACL|Acknowledgement|200|manage|Grant or remove access; owner cannot be removed
+POST|/api/ssh/host-key|SSHProbe|Acknowledgement|200|admin|Inspect SSH host key for administrator confirmation
+POST|/api/workers/{workerId}/deployments|Credentials|Acknowledgement|202|admin|Install remote Ubuntu agent using Ansible; credentials excluded from responses
+GET|/api/workers/{workerId}/deployments||Acknowledgement|200|admin|List installation states and errors
 GET|/api/workers||Workers|200|session|Available worker pool, metrics and active work filtered by role and ACL
 POST|/api/workers|WorkerConfig|Worker|200|admin|Add a worker; credentials are secret references
 GET|/api/workers/{workerId}||Worker|200|session|Worker state with ACL filtering

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/jackc/pgx/v5"
 	"github.com/rychkin/Begom/internal/config"
+	"os"
 )
 
 // InitDatabase runs inside the PostgreSQL entrypoint's temporary Unix server.
@@ -20,7 +21,11 @@ func InitDatabase(ctx context.Context) error {
 	}
 	defer tx.Rollback(ctx)
 	for role, file := range map[string]string{"begom": "app-db-password", "begom_backup": "backup-db-password", "begom_metrics": "metrics-db-password"} {
-		password, e := config.Secret("/run/secrets/" + file)
+		directory := os.Getenv("BEGOM_SECRET_DIR")
+		if directory == "" {
+			directory = "/run/secrets"
+		}
+		password, e := config.Secret(directory + "/" + file)
 		if e != nil {
 			return e
 		}

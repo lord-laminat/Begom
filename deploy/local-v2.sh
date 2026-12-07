@@ -20,7 +20,7 @@ else
 fi
 export BEGOM_PUBLIC_ORIGIN="${BEGOM_PUBLIC_ORIGIN:-https://localhost:$BEGOM_WEB_PORT}"
 unset COMPOSE_PROFILES
-export COMPOSE_FILE=docker-compose.yml
+export COMPOSE_FILE=docker-compose.legacy.yml
 if [ "$BEGOM_SOURCE" = kinescope ]; then export COMPOSE_FILE="$COMPOSE_FILE:deploy/compose.kinescope.yml"; fi
 export COMPOSE_FILE="$COMPOSE_FILE:deploy/compose.v2.yml"
 case "${1:-up}" in

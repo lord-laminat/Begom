@@ -11,6 +11,7 @@ import (
 	"github.com/rychkin/Begom/internal/config"
 	"github.com/rychkin/Begom/internal/model"
 	"github.com/rychkin/Begom/internal/pki"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -24,6 +25,7 @@ type Profile struct {
 	VolumeID    string `json:"volume_id"`
 	Shares      int    `json:"shares,omitempty"`
 	Threshold   int    `json:"threshold,omitempty"`
+	Standalone  bool   `json:"standalone,omitempty"`
 	Remote      bool   `json:"remote_agents,omitempty"`
 }
 
@@ -61,6 +63,10 @@ func InitRemote(dir string) error {
 }
 
 func initSource(dir, donor string, remote bool) error {
+	return initWithWorkers(dir, donor, remote, 3)
+}
+
+func initWithWorkers(dir, donor string, remote bool, count int) error {
 	if donor != "mock" && donor != "kinescope" {
 		return errors.New("source must be mock or kinescope")
 	}
@@ -80,7 +86,7 @@ func initSource(dir, donor string, remote bool) error {
 			return e
 		}
 	}
-	profile := Profile{OperatorUID: os.Getuid(), OperatorGID: os.Getgid(), VolumeID: model.NewID(), Remote: remote}
+	profile := Profile{OperatorUID: os.Getuid(), OperatorGID: os.Getgid(), VolumeID: model.NewID(), Remote: remote, Standalone: count == 0}
 	if e = jsonFile(filepath.Join(abs, "bootstrap/profile.json"), profile); e != nil {
 		return e
 	}
@@ -98,7 +104,7 @@ func initSource(dir, donor string, remote bool) error {
 		hosts          []string
 		client         bool
 	}{{"web", "", []string{"localhost", "127.0.0.1", "::1"}, false}, {"coordinator", "spiffe://begom/service/coordinator", []string{"coordinator", "localhost", "127.0.0.1"}, true}, {"postgres", "", []string{"postgres", "localhost", "127.0.0.1"}, false}, {"openbao", "", []string{"openbao", "localhost", "127.0.0.1"}, false}, {"metrics", "spiffe://begom/service/prometheus", []string{"prometheus"}, true}}
-	for i := 1; i <= 3; i++ {
+	for i := 1; i <= count; i++ {
 		id := "worker-" + strconv.Itoa(i)
 		identities = append(identities, struct {
 			name, identity string
@@ -107,6 +113,11 @@ func initSource(dir, donor string, remote bool) error {
 		}{id, "spiffe://begom/worker/" + id, []string{id, "localhost", "127.0.0.1"}, true})
 	}
 	for _, id := range identities {
+		if id.name == "web" {
+			if origin, err := url.Parse(os.Getenv("BEGOM_PUBLIC_ORIGIN")); err == nil && origin.Hostname() != "" {
+				id.hosts = append(id.hosts, origin.Hostname())
+			}
+		}
 		lifetime := 48 * time.Hour
 		if !id.client || id.name == "metrics" {
 			lifetime = 90 * 24 * time.Hour
@@ -134,7 +145,11 @@ func initSource(dir, donor string, remote bool) error {
 			return e
 		}
 	}
-	for _, role := range []string{"coordinator", "backup", "worker-1", "worker-2", "worker-3"} {
+	roles := []string{"coordinator", "backup"}
+	for i := 1; i <= count; i++ {
+		roles = append(roles, "worker-"+strconv.Itoa(i))
+	}
+	for _, role := range roles {
 		for _, suffix := range []string{"role-id", "secret-id"} {
 			if e = write(filepath.Join(abs, "secrets", role+"-"+suffix), nil, 0600); e != nil {
 				return e
@@ -185,7 +200,7 @@ func initSource(dir, donor string, remote bool) error {
 	volume := config.Storage{Root: "/data", MountPath: "/data", VolumeID: profile.VolumeID, Mode: "local", MinFreeBytes: 32 << 20}
 	bao := config.Bao{URL: "https://openbao:8200", CA: "/run/secrets/ca.crt", RoleIDFile: "/run/secrets/role-id", SecretIDFile: "/run/secrets/secret-id", Prefix: "begom/coordinator"}
 	workers := []model.WorkerConfig{}
-	for i := 1; i <= 3; i++ {
+	for i := 1; i <= count; i++ {
 		id := "worker-" + strconv.Itoa(i)
 		hostKey, hostPub, e := pki.SSH()
 		if e != nil {
@@ -283,6 +298,9 @@ func Permissions(dir string) error {
 		}
 		name := f.Name()
 		uid, gid, mode := 10000, 10000, os.FileMode(0440)
+		if name == "provisioner-role-id" || name == "provisioner-secret-id" {
+			uid, gid, mode = 0, 0, 0400
+		}
 		if name == "postgres.key" {
 			uid, gid, mode = 999, 999, 0400
 		}
@@ -330,9 +348,18 @@ func Permissions(dir string) error {
 			return e
 		}
 	}
-	for relative, uid := range map[string]int{"storage": 10000, "storage/staging": 10000, "storage/published": 10000, "storage/quarantine": 10000, "storage/staging/worker-1": 10001, "storage/staging/worker-2": 10002, "storage/staging/worker-3": 10003} {
+	storageOwners := map[string]int{"storage": 10000, "storage/staging": 10000, "storage/published": 10000, "storage/quarantine": 10000}
+	if !p.Standalone {
+		for i := 1; i <= 3; i++ {
+			storageOwners["storage/staging/worker-"+strconv.Itoa(i)] = 10000 + i
+		}
+	}
+	for relative, uid := range storageOwners {
 		target := filepath.Join(dir, relative)
 		st, e := os.Lstat(target)
+		if os.IsNotExist(e) && p.Standalone {
+			continue
+		}
 		if e != nil {
 			return e
 		}
@@ -349,6 +376,9 @@ func Permissions(dir string) error {
 				mode = 0755
 			case "storage/staging":
 				mode = 0711
+				if p.Standalone {
+					mode = 0755
+				}
 			case "storage/published", "storage/quarantine":
 				// Keep the publisher group access used by the web and backup containers.
 			default:
@@ -366,7 +396,7 @@ func Permissions(dir string) error {
 			}
 		}
 	}
-	for i := 1; i <= 3; i++ {
+	for i := 1; i <= 3 && !p.Standalone; i++ {
 		home := filepath.Join(dir, "terminal", "worker-"+strconv.Itoa(i))
 		if e = os.Chown(home, 10050, 10050); e != nil {
 			return e
@@ -375,7 +405,7 @@ func Permissions(dir string) error {
 			return e
 		}
 	}
-	for i := 1; i <= 3; i++ {
+	for i := 1; i <= 3 && !p.Standalone; i++ {
 		p := filepath.Join(dir, "updates/worker-"+strconv.Itoa(i))
 		if e = os.Chown(p, 10000+i, 10000); e != nil {
 			return e

@@ -8,8 +8,8 @@ After=begom-tickets.service
 RequiresMountsFor=/srv/begom
 BindsTo=srv-begom.mount
 [Service]
-User=begom-{{ inventory_hostname }}
-Group=begom-{{ inventory_hostname }}
+User={{ begom_service_user | default("begom-" + inventory_hostname) }}
+Group={{ begom_service_user | default("begom-" + inventory_hostname) }}
 {% if begom_agent_kerberos | default(true) %}
 Environment=KRB5CCNAME=FILE:/run/begom-ccaches/{{ begom_uid }}/krb5cc_{{ begom_uid }}
 ReadWritePaths=/run/begom-ccaches

@@ -115,6 +115,9 @@ func (s *Server) Human() http.Handler {
 	m.HandleFunc("GET /api/jobs/{jobId}/export", s.user(false, s.export))
 	m.HandleFunc("GET /api/jobs/{jobId}/access", s.user(false, s.access))
 	m.HandleFunc("PUT /api/jobs/{jobId}/access", s.user(true, s.setAccess))
+	m.HandleFunc("POST /api/ssh/host-key", s.user(true, s.probeSSH))
+	m.HandleFunc("POST /api/workers/{workerId}/deployments", s.user(true, s.deployWorker))
+	m.HandleFunc("GET /api/workers/{workerId}/deployments", s.user(false, s.deployments))
 	m.HandleFunc("GET /api/workers", s.user(false, s.workers))
 	m.HandleFunc("POST /api/workers", s.user(true, s.saveWorker))
 	m.HandleFunc("GET /api/workers/{workerId}", s.user(false, s.worker))
@@ -809,6 +812,13 @@ func (s *Server) saveWorker(w http.ResponseWriter, r *http.Request, u auth.User)
 		if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 			return nil, 0, e
 		}
+		var installing bool
+		if err := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM worker_deployments WHERE worker_id=$1 AND state IN ('pending','installing','registering'))", in.ID).Scan(&installing); err != nil {
+			return nil, 0, err
+		}
+		if installing {
+			return nil, 0, db.Conflict("deployment_in_progress")
+		}
 		if in.SSHSecret == "" && previous != nil {
 			var old model.WorkerConfig
 			if e = json.Unmarshal(previous, &old); e != nil {
@@ -1134,6 +1144,9 @@ func heartbeatTime(t *time.Time) float64 {
 	return float64(t.UnixMilli()) / 1000
 }
 func (s *Server) Run(ctx context.Context) {
+	if err := s.recoverDeployments(ctx); err != nil {
+		s.Log.Warn("deployment recovery failed", "error_code", "deployment_recovery_unavailable")
+	}
 	go s.runPreviews(ctx)
 	ticker := time.NewTicker(time.Duration(s.Config.SweepMS) * time.Millisecond)
 	nextRotation := time.Now().Add(time.Minute)
