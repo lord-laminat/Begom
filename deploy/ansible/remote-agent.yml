@@ -1,0 +1,63 @@
+- name: Install a remote Begom worker
+  hosts: agents
+  become: true
+  vars:
+    begom_binaries: /usr/local/bin
+    begom_agent_kerberos: false
+    begom_service_user: "begom-w{{ begom_uid }}"
+  pre_tasks:
+    - ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.architecture == 'x86_64'
+    - name: Refuse installation on the coordinator host
+      ansible.builtin.slurp: {src: /etc/machine-id}
+      register: remote_machine_id
+    - ansible.builtin.assert:
+        that: (remote_machine_id.content | b64decode | trim) != begom_host_machine_id
+        fail_msg: Local agents on the coordinator host are forbidden.
+    - ansible.builtin.apt:
+        name: [acl, ca-certificates, nfs-common, openssh-server, sudo, curl]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+    - ansible.builtin.group: {name: '{{ begom_service_user }}', gid: '{{ begom_uid }}'}
+    - ansible.builtin.user:
+        name: '{{ begom_service_user }}'
+        group: '{{ begom_service_user }}'
+        uid: '{{ begom_uid }}'
+        shell: /usr/sbin/nologin
+        create_home: false
+    - ansible.builtin.file: {path: '{{ item }}', state: directory, mode: '0755'}
+      loop: [/etc/begom, /usr/local/libexec, /srv/begom, /run/sshd]
+    - ansible.builtin.copy: {src: '{{ begom_bundle }}/secrets/ca.crt', dest: /etc/begom/ca.crt, mode: '0644'}
+    - ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: '# {mark} BEGOM'
+        block: '{{ begom_coordinator_host }} coordinator openbao'
+    - name: Verify the coordinator TLS endpoint from the worker
+      ansible.builtin.command:
+        argv: [curl, --fail, --silent, --show-error, --connect-timeout, '10', --cacert, /etc/begom/ca.crt, 'https://openbao:8200/v1/sys/health']
+      changed_when: false
+    - ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^\S+ /srv/begom '
+        line: '{{ begom_coordinator_host }}:/begom /srv/begom nfs4 rw,vers=4.0,sec=sys,hard,_netdev,noexec,nosuid,nodev 0 0'
+    - ansible.builtin.systemd_service: {name: srv-begom.mount, daemon_reload: true, state: started}
+    - name: Verify the shared volume identity
+      ansible.builtin.slurp: {src: /srv/begom/.begom-volume}
+      register: remote_volume
+    - ansible.builtin.assert:
+        that: (remote_volume.content | b64decode | trim) == begom_volume_id
+    - name: Verify staging access as the service user
+      become_user: '{{ begom_service_user }}'
+      ansible.builtin.command: {argv: [test, -w, '/srv/begom/staging/{{ inventory_hostname }}']}
+      changed_when: false
+  tasks:
+    - ansible.builtin.import_tasks: agent-tasks.yml
+    - name: Restart the agent with the provisioned credentials
+      ansible.builtin.systemd_service: {name: begom-agent, state: restarted}
+      register: begom_agent_restarted
+      until: begom_agent_restarted is succeeded
+      retries: 5
+      delay: 3

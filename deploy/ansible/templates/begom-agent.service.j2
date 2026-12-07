@@ -1,0 +1,38 @@
+[Unit]
+Description=Begom authorized video agent
+Wants=network-online.target
+After=network-online.target remote-fs.target
+{% if begom_agent_kerberos | default(true) %}
+After=begom-tickets.service
+{% endif %}
+RequiresMountsFor=/srv/begom
+BindsTo=srv-begom.mount
+[Service]
+User={{ begom_service_user | default("begom-" + inventory_hostname) }}
+Group={{ begom_service_user | default("begom-" + inventory_hostname) }}
+{% if begom_agent_kerberos | default(true) %}
+Environment=KRB5CCNAME=FILE:/run/begom-ccaches/{{ begom_uid }}/krb5cc_{{ begom_uid }}
+ReadWritePaths=/run/begom-ccaches
+UMask=0027
+{% else %}
+UMask=0007
+{% endif %}
+ExecStartPre=/usr/bin/mountpoint -q /srv/begom
+ExecStart=/opt/begom/current/agent --config /etc/begom/agent.json
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+ReadWritePaths=/srv/begom/staging/{{ inventory_hostname }}
+ReadOnlyPaths=/etc/begom /opt/begom
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+MemoryMax=512M
+CPUQuota=200%
+TasksMax=256
+LimitNOFILE=4096
+TimeoutStopSec=15s
+[Install]
+WantedBy=multi-user.target
