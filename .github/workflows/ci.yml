@@ -105,6 +105,10 @@ jobs:
           sudo -E terraform -chdir=deploy/terraform apply -auto-approve
       - name: Start the primary Compose profile from empty state
         run: docker compose up -d --build --wait --wait-timeout 240
+      - name: Allow the disposable Docker stand to reach libvirt SSH endpoints
+        run: |
+          subnet=$(docker network inspect begom-coordinator_edge --format '{{(index .IPAM.Config 0).Subnet}}')
+          sudo iptables -I FORWARD -s "$subnet" -d 192.168.118.0/24 -p tcp -m multiport --dports 22,2222,2223 -j ACCEPT
       - name: Prepare browser acceptance
         run: |
           python3 -m pip install -r tests/browser/requirements.txt
@@ -135,6 +139,9 @@ jobs:
       - name: Stop the disposable stand
         if: always()
         run: |
+          if subnet=$(docker network inspect begom-coordinator_edge --format '{{(index .IPAM.Config 0).Subnet}}' 2>/dev/null); then
+            sudo iptables -D FORWARD -s "$subnet" -d 192.168.118.0/24 -p tcp -m multiport --dports 22,2222,2223 -j ACCEPT || true
+          fi
           docker compose down
           export TF_VAR_ssh_public_key_path="$PWD/.local-vm-ops/id_ed25519.pub"
           sudo -E terraform -chdir=deploy/terraform destroy -auto-approve
