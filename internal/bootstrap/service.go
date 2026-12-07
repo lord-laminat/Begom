@@ -67,9 +67,13 @@ func PrepareService(dir string) error {
 		if err = os.WriteFile(filepath.Join(temporary, "config/coordinator.json"), raw, 0644); err != nil {
 			return err
 		}
-		if err = jsonFile(filepath.Join(temporary, "client.json"), config.Client{
+		clientJSON, err := json.MarshalIndent(config.Client{
 			URL: c.PublicOrigin, CA: dir + "/secrets/ca.crt", Username: "admin", PasswordFile: dir + "/client-password",
-		}); err != nil {
+		}, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err = os.WriteFile(filepath.Join(temporary, "client.json"), clientJSON, 0600); err != nil {
 			return err
 		}
 		// The SQL connection string is stored separately from the JSON profile.
