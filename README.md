@@ -6,6 +6,16 @@
 
 ## Запуск системы с настоящим Kinescope
 
+Для сдачи проекта используйте [инструкцию для Ubuntu 26.10, Terraform и Ansible](docs/install-vm.md). Создайте по ней сеть и три гостевые ВМ QEMU, затем из корня репозитория запустите координатор одной командой.
+
+```sh
+bash deploy/vm.sh up
+```
+
+Этот профиль запускает веб-интерфейс на **https://localhost:8447**. Установите агенты на ВМ по SSH через playbook из инструкции. В профиле используются реальные публичные страницы Kinescope и разрешённые ссылки скачивания.
+
+### Локальный профиль разработки
+
 Нужны Go 1.26.7, Docker Engine и Docker Compose. Из корня репозитория:
 
 ```sh
@@ -47,7 +57,7 @@ make acceptance
 ## Документация
 
 - [Профиль реализации и архитектура](docs/implementation-profile.md), [ADR](docs/adr/0001-go-system.md), [редактируемые диаграммы](docs/diagrams/README.md).
-- [Локальная установка и Kinescope](docs/install-local.md), [Ubuntu / Ansible / NFS](docs/install-linux.md).
+- [Ubuntu 26.10 / Terraform / QEMU / Ansible](docs/install-vm.md), [локальный профиль разработки](docs/install-local.md), [Ubuntu 24.04 / Ansible / NFS с Kerberos](docs/install-linux.md).
 - [Руководство оператора](docs/operator.md), [обновление и сертификаты](docs/maintenance.md).
 - [Резервное копирование и восстановление](docs/backup-restore.md).
 - [Контракты, состояния и совместимость](docs/contracts.md), [OpenAPI 3.1](docs/openapi.json).

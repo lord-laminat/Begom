@@ -11,3 +11,9 @@ playwright-report/
 test-results/
 __pycache__/
 *.retry
+deploy/terraform/.terraform/
+deploy/terraform/*.tfstate*
+deploy/terraform/*.tfplan
+deploy/terraform/*.tfvars
+deploy/terraform/*.tfvars.json
+deploy/terraform/crash*.log

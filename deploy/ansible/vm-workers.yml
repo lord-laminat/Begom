@@ -1,0 +1,116 @@
+- name: Export the coordinator's shared staging filesystem to the worker VMs
+  hosts: localhost
+  connection: local
+  become: true
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    begom_vm_bundle: "{{ (playbook_dir + '/../../.local-vm-kinescope') | realpath }}"
+    begom_export_mount: /srv/begom-vm-export
+  tasks:
+    - name: Verify the inventory and the initialized coordinator profile
+      ansible.builtin.assert:
+        that:
+          - groups['agents'] | sort == ['worker-1', 'worker-2', 'worker-3']
+          - (lookup('ansible.builtin.file', begom_vm_bundle + '/bootstrap/profile.json') | from_json).remote_agents
+          - begom_vm_bundle is not search('\s')
+    - name: Verify that Compose has seeded OpenBao
+      ansible.builtin.stat:
+        path: "{{ begom_vm_bundle }}/bootstrap/bao.seeded"
+      register: begom_bao_seed
+    - ansible.builtin.assert:
+        that: begom_bao_seed.stat.exists
+        fail_msg: Start the coordinator with bash deploy/vm.sh up first.
+    - ansible.builtin.apt:
+        name: nfs-kernel-server
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+    - ansible.builtin.file:
+        path: "{{ begom_export_mount }}"
+        state: directory
+    - name: Persist the bind mount used by the NFS export
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^\S+ {{ begom_export_mount }} '
+        line: "{{ begom_vm_bundle }}/storage {{ begom_export_mount }} none bind 0 0"
+    - name: Check whether the NFS export directory is mounted
+      ansible.builtin.command: {argv: [mountpoint, -q, "{{ begom_export_mount }}"]}
+      register: begom_export_mountpoint
+      failed_when: begom_export_mountpoint.rc not in [0, 32]
+      changed_when: false
+    - ansible.builtin.command: {argv: [mount, "{{ begom_export_mount }}"]}
+      when: begom_export_mountpoint.rc == 32
+    - name: Verify that the export points to the coordinator's current storage
+      ansible.builtin.assert:
+        that:
+          - lookup('ansible.builtin.file', begom_export_mount + '/.begom-volume') == lookup('ansible.builtin.file', begom_vm_bundle + '/storage/.begom-volume')
+    - name: Export only to the three guests on the test network
+      ansible.builtin.copy:
+        dest: /etc/exports.d/begom-vm.exports
+        mode: '0644'
+        content: |
+          {{ begom_export_mount }} 192.168.118.101(rw,sync,sec=sys,root_squash,no_subtree_check) 192.168.118.102(rw,sync,sec=sys,root_squash,no_subtree_check) 192.168.118.103(rw,sync,sec=sys,root_squash,no_subtree_check)
+    - ansible.builtin.systemd_service: {name: nfs-server, enabled: true, state: started}
+    - ansible.builtin.command: {argv: [exportfs, -ra]}
+      changed_when: false
+
+- name: Install the Begom agent on each Ubuntu VM
+  hosts: agents
+  gather_facts: false
+  become: true
+  vars:
+    begom_bundle: "{{ (playbook_dir + '/../../.local-vm-kinescope') | realpath }}"
+    begom_binaries: "{{ (playbook_dir + '/../../bin') | realpath }}"
+    begom_agent_kerberos: false
+  pre_tasks:
+    - ansible.builtin.wait_for_connection: {timeout: 300}
+    - name: Wait for Ubuntu cloud-init to finish
+      ansible.builtin.command: {argv: [cloud-init, status, --wait]}
+      changed_when: false
+      async: 300
+      poll: 5
+    - ansible.builtin.setup:
+    - ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.architecture == 'x86_64'
+          - inventory_hostname in ['worker-1', 'worker-2', 'worker-3']
+          - ansible_host == ('192.168.118.10' + inventory_hostname[-1])
+          - begom_uid | int == 10000 + (inventory_hostname[-1] | int)
+          - begom_vm_gateway == '192.168.118.1'
+    - ansible.builtin.apt:
+        name: [acl, ca-certificates, nfs-common, openssh-server, sudo]
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+    - ansible.builtin.group: {name: "begom-{{ inventory_hostname }}", gid: "{{ begom_uid }}"}
+    - ansible.builtin.user:
+        name: "begom-{{ inventory_hostname }}"
+        group: "begom-{{ inventory_hostname }}"
+        uid: "{{ begom_uid }}"
+        shell: /usr/sbin/nologin
+        create_home: false
+    - ansible.builtin.file: {path: "{{ item }}", state: directory, mode: '0755'}
+      loop: [/etc/begom, /usr/local/libexec, /srv/begom, /run/sshd]
+    - ansible.builtin.copy: {src: "{{ begom_bundle }}/secrets/ca.crt", dest: /etc/begom/ca.crt, mode: '0644'}
+    - name: Resolve the Compose service names used in the TLS certificates
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        marker: "# {mark} BEGOM VM"
+        block: "{{ begom_vm_gateway }} coordinator openbao"
+    - ansible.builtin.lineinfile:
+        path: /etc/fstab
+        regexp: '^\S+ /srv/begom '
+        line: '{{ begom_vm_gateway }}:/srv/begom-vm-export /srv/begom nfs4 rw,vers=4.2,sec=sys,hard,_netdev,noexec,nosuid,nodev 0 0'
+      register: begom_nfs_fstab
+    - name: Mount shared staging before installing the agent
+      ansible.builtin.systemd_service:
+        name: srv-begom.mount
+        daemon_reload: "{{ begom_nfs_fstab.changed }}"
+        state: started
+    - name: Verify the agent can write to its staging directory
+      become_user: "begom-{{ inventory_hostname }}"
+      ansible.builtin.command: {argv: [test, -w, "/srv/begom/staging/{{ inventory_hostname }}"]}
+      changed_when: false
+  tasks:
+    - ansible.builtin.import_tasks: agent-tasks.yml

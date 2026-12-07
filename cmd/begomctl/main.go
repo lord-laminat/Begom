@@ -66,19 +66,31 @@ func run(args []string) error {
 		return bootstrap.InitLinux(dir, p)
 	case "init", "permissions", "bao-init", "rotate-worker":
 		dir, endpoint, worker, source := ".local", "https://127.0.0.1:8200", "", "kinescope"
+		var remote bool
 		e := flags(args[0], args[1:], func(f *flag.FlagSet) {
 			f.StringVar(&dir, "dir", dir, "generated profile directory")
 			f.StringVar(&endpoint, "url", endpoint, "OpenBao URL")
 			f.StringVar(&worker, "worker", worker, "worker identity")
 			f.StringVar(&source, "source", source, "kinescope or explicit mock test source (init only)")
+			if args[0] == "init" {
+				f.BoolVar(&remote, "remote-agents", false, "configure Kinescope agents on separate Linux hosts")
+			}
 		})
 		if e != nil {
 			return e
 		}
 		switch args[0] {
 		case "init":
-			if e = bootstrap.InitSource(dir, source); e == nil {
-				fmt.Println("Локальный профиль создан. Пароль находится в " + dir + "/client-password; секреты не выводятся.")
+			if remote {
+				if source != "kinescope" {
+					return errors.New("remote agents require the Kinescope source")
+				}
+				e = bootstrap.InitRemote(dir)
+			} else {
+				e = bootstrap.InitSource(dir, source)
+			}
+			if e == nil {
+				fmt.Println("Профиль создан. Пароль находится в " + dir + "/client-password; секреты не выводятся.")
 			}
 		case "permissions":
 			e = bootstrap.Permissions(dir)

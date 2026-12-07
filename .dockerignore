@@ -9,3 +9,8 @@ playwright-report
 docs/*.pdf
 docs/*.docx
 docs/figures/*.png
+deploy/terraform/.terraform
+deploy/terraform/*.tfstate*
+deploy/terraform/*.tfplan
+deploy/terraform/*.tfvars
+deploy/terraform/*.tfvars.json

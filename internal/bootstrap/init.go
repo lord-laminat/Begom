@@ -24,6 +24,7 @@ type Profile struct {
 	VolumeID    string `json:"volume_id"`
 	Shares      int    `json:"shares,omitempty"`
 	Threshold   int    `json:"threshold,omitempty"`
+	Remote      bool   `json:"remote_agents,omitempty"`
 }
 
 func write(path string, b []byte, mode os.FileMode) error {
@@ -52,6 +53,14 @@ func Init(dir string) error {
 	return InitSource(dir, "kinescope")
 }
 func InitSource(dir, donor string) error {
+	return initSource(dir, donor, false)
+}
+
+func InitRemote(dir string) error {
+	return initSource(dir, "kinescope", true)
+}
+
+func initSource(dir, donor string, remote bool) error {
 	if donor != "mock" && donor != "kinescope" {
 		return errors.New("source must be mock or kinescope")
 	}
@@ -71,7 +80,7 @@ func InitSource(dir, donor string) error {
 			return e
 		}
 	}
-	profile := Profile{OperatorUID: os.Getuid(), OperatorGID: os.Getgid(), VolumeID: model.NewID()}
+	profile := Profile{OperatorUID: os.Getuid(), OperatorGID: os.Getgid(), VolumeID: model.NewID(), Remote: remote}
 	if e = jsonFile(filepath.Join(abs, "bootstrap/profile.json"), profile); e != nil {
 		return e
 	}
@@ -218,7 +227,14 @@ func InitSource(dir, donor string) error {
 		av.MountPath = "/data/staging/" + id
 		ab := bao
 		ab.Prefix = "begom/agents/" + id
-		c := config.Agent{WorkerID: id, CoordinatorURL: "https://coordinator:8444", TLS: config.TLS{Cert: "/run/secrets/agent.crt", Key: "/run/secrets/agent.key", CA: "/run/secrets/ca.crt"}, Storage: av, Source: source, Threads: 40, MetricsListen: ":9101", Bao: ab}
+		tls := config.TLS{Cert: "/run/secrets/agent.crt", Key: "/run/secrets/agent.key", CA: "/run/secrets/ca.crt"}
+		if remote {
+			av.Root, av.MountPath, av.Mode = "/srv/begom", "/srv/begom", "nfs"
+			workers[len(workers)-1].StoragePath = av.Root
+			tls = config.TLS{Cert: "/etc/begom/agent.crt", Key: "/etc/begom/agent.key", CA: "/etc/begom/ca.crt"}
+			ab.CA, ab.RoleIDFile, ab.SecretIDFile = tls.CA, "/etc/begom/role-id", "/etc/begom/secret-id"
+		}
+		c := config.Agent{WorkerID: id, CoordinatorURL: "https://coordinator:8444", TLS: tls, Storage: av, Source: source, Threads: 40, MetricsListen: ":9101", Bao: ab}
 		if e = jsonFile(filepath.Join(abs, "config", id+".json"), c); e != nil {
 			return e
 		}
@@ -314,8 +330,8 @@ func Permissions(dir string) error {
 			return e
 		}
 	}
-	for p, uid := range map[string]int{"storage": 10000, "storage/staging": 10000, "storage/published": 10000, "storage/quarantine": 10000, "storage/staging/worker-1": 10001, "storage/staging/worker-2": 10002, "storage/staging/worker-3": 10003} {
-		target := filepath.Join(dir, p)
+	for relative, uid := range map[string]int{"storage": 10000, "storage/staging": 10000, "storage/published": 10000, "storage/quarantine": 10000, "storage/staging/worker-1": 10001, "storage/staging/worker-2": 10002, "storage/staging/worker-3": 10003} {
+		target := filepath.Join(dir, relative)
 		st, e := os.Lstat(target)
 		if e != nil {
 			return e
@@ -326,7 +342,20 @@ func Permissions(dir string) error {
 		if e = os.Chown(target, uid, 10000); e != nil {
 			return e
 		}
-		if e = os.Chmod(target, 0770); e != nil {
+		mode := os.FileMode(0770)
+		if p.Remote {
+			switch relative {
+			case "storage":
+				mode = 0755
+			case "storage/staging":
+				mode = 0711
+			case "storage/published", "storage/quarantine":
+				// Keep the publisher group access used by the web and backup containers.
+			default:
+				mode = os.ModeSetgid | 0770
+			}
+		}
+		if e = os.Chmod(target, mode); e != nil {
 			return e
 		}
 	}
