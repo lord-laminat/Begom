@@ -114,3 +114,5 @@ python3 tests/kinescope/browser.py --config .local-v2-kinescope/client.json --ou
 Сценариям нужны Playwright из `tests/browser/requirements.txt`, Chrome, конфигурация клиента с CA и файлом пароля администратора, ключ доступа к тестовым ВМ. Inventory содержит `coordinator_host` и список `workers`, у каждого — `worker_id`, `host`, `port`, `user` и путь `password_file` либо `private_key_file`. Файлы доступов и inventory храните вне Git. Отчёт и снимок карточек серверов сохраняются в `artifacts/deployment`.
 
 После установки выполните `tests/kinescope/run.py` и `tests/kinescope/browser.py` с тем же client config. CI job `remote-agents` воспроизводит создание ВМ, запуск основного Compose и этот сценарий на отдельном runner.
+
+`tests/deployment/recovery.py` предназначен только для отдельного тестового Compose-стенда: он перезапускает координатор и переустанавливает второй сервер из inventory. Проверяет `409` для конфликтующих операций, прерванную установку, повторение и сохранение отключённого состояния. После успешной проверки снова включает сервер. В CI выполняется перед испытанием Kinescope.

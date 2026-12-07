@@ -122,6 +122,8 @@ jobs:
           python3 tests/deployment/prepare.py --private-key .local-vm-ops/id_ed25519 --output .local-vm-ops
       - name: Install remote agents through the web interface
         run: python3 tests/deployment/run.py --config .local-vm-ops/client.json --inventory .local-vm-ops/inventory.json --executable /opt/google/chrome/chrome --output artifacts/deployment
+      - name: Verify deployment recovery after coordinator restart
+        run: python3 tests/deployment/recovery.py --config .local-vm-ops/client.json --inventory .local-vm-ops/inventory.json
       - name: Verify real Kinescope download and playback
         run: |
           python3 tests/kinescope/run.py --config .local-vm-ops/client.json --output artifacts/remote-kinescope
