@@ -23,7 +23,7 @@ DNS-имена контрольного узла в Linux-профиле дол�
 
 ```sh
 docker compose --profile backup build backup
-docker image save begom-backup:2.0.0 -o /secure/begom-bundle/backup-image.tar
+docker image save begom-backup:2.1.0 -o /secure/begom-bundle/backup-image.tar
 python3 -m venv /tmp/begom-ansible
 /tmp/begom-ansible/bin/pip install -r deploy/ansible/requirements.txt
 ```

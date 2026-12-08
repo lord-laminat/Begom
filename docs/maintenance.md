@@ -17,7 +17,7 @@
 Пакет агента создаётся на доверенном сборочном узле:
 
 ```sh
-bin/begomctl package --agent bin/agent --key /secure/begom-bundle/bootstrap/package.key --output /secure/packages --version 2.0.0
+bin/begomctl package --agent bin/agent --key /secure/begom-bundle/bootstrap/package.key --output /secure/packages --version 2.1.0
 ```
 
 Перенесите `.json` и `.tgz` в каталог пакетов координатора, доступный ему только для чтения (`.local/packages` либо `/var/lib/begom/packages`). Запустите `update` с этой версией из интерфейса/CLI. Помощник проверяет подпись Ed25519 над версией, размером и SHA-256, единственную обычную запись `agent`, лимит архива и путь. Бинарник fsync, каталог версии и ссылка `current` публикуются атомарно. Повтор разрешён только при совпадении существующего исполняемого файла с проверенным пакетом. Произвольные install-скрипты отсутствуют.

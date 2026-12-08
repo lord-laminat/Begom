@@ -1,6 +1,6 @@
-- ansible.builtin.file: {path: '/opt/begom/releases/2.0.0', state: directory, owner: root, mode: '0755'}
-- ansible.builtin.copy: {src: '{{ begom_binaries }}/agent', dest: '/opt/begom/releases/2.0.0/agent', mode: '0755'}
-- ansible.builtin.file: {src: /opt/begom/releases/2.0.0, dest: /opt/begom/current, state: link, force: false}
+- ansible.builtin.file: {path: '/opt/begom/releases/2.1.0', state: directory, owner: root, mode: '0755'}
+- ansible.builtin.copy: {src: '{{ begom_binaries }}/agent', dest: '/opt/begom/releases/2.1.0/agent', mode: '0755'}
+- ansible.builtin.file: {src: /opt/begom/releases/2.1.0, dest: /opt/begom/current, state: link, force: false}
 - ansible.builtin.copy: {src: '{{ begom_binaries }}/node-helper', dest: /usr/local/libexec/begom-node-helper, mode: '0755'}
 - ansible.builtin.copy: {src: '{{ begom_bundle }}/secrets/package.pub', dest: /etc/begom/package.pub, mode: '0444'}
 - ansible.builtin.copy: {src: '{{ begom_bundle }}/config/{{ inventory_hostname }}.json', dest: /etc/begom/agent.json, owner: '{{ begom_service_user | default("begom-" + inventory_hostname) }}', mode: '0400'}

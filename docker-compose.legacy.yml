@@ -13,7 +13,7 @@ x-logging: &logging
     cache-max-file: '3'
 
 x-app: &app
-  image: begom-app:2.0.0
+  image: begom-app:2.1.0
   build: {context: ., target: app}
   restart: unless-stopped
   init: true
@@ -26,7 +26,7 @@ x-app: &app
 
 x-worker: &worker
   <<: *app
-  image: begom-worker:2.0.0
+  image: begom-worker:2.1.0
   build: {context: ., target: worker}
   entrypoint: [/bin/bash, /usr/local/bin/start-worker]
   cap_add: [SETUID, SETGID]
@@ -320,7 +320,7 @@ services:
 
   backup:
     logging: *logging
-    image: begom-backup:2.0.0
+    image: begom-backup:2.1.0
     build: {context: ., target: backup}
     profiles: [backup]
     networks: [control]
@@ -335,7 +335,7 @@ services:
       - backup-repository:/repository
 
   storage-faults:
-    image: begom-storage-faults:2.0.0
+    image: begom-storage-faults:2.1.0
     build: {context: ., target: storage-faults}
     profiles: [verification]
     network_mode: none

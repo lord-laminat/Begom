@@ -13,7 +13,7 @@ x-logging: &logging
     cache-max-file: '3'
 
 x-app: &app
-  image: begom-coordinator-app:2.0.0
+  image: begom-coordinator-app:2.1.0
   build: {context: ., target: app}
   pull_policy: build
   init: true
@@ -89,7 +89,7 @@ services:
 
   provisioner:
     <<: *app
-    image: begom-coordinator-provisioner:2.0.0
+    image: begom-coordinator-provisioner:2.1.0
     build: {context: ., target: provisioner}
     user: '0:0'
     entrypoint: [/usr/local/bin/provisioner]
@@ -100,7 +100,7 @@ services:
     healthcheck: {test: [CMD, /usr/local/bin/begomctl, health, --url, "http://127.0.0.1:8091/healthz"], interval: 3s, timeout: 4s, retries: 20}
 
   nfs:
-    image: begom-coordinator-nfs:2.0.0
+    image: begom-coordinator-nfs:2.1.0
     build: {context: ., dockerfile: deploy/nfs/Dockerfile}
     pull_policy: build
     restart: unless-stopped
