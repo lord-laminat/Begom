@@ -1,0 +1,231 @@
+name: begom-coordinator
+
+x-logging: &logging
+  driver: fluentd
+  options:
+    fluentd-address: 127.0.0.1:${BEGOM_LOG_PORT:-24224}
+    fluentd-async: 'true'
+    fluentd-buffer-limit: '4096'
+    mode: non-blocking
+    max-buffer-size: 4m
+    tag: 'begom.{{.Name}}'
+    cache-max-size: 10m
+    cache-max-file: '3'
+
+x-app: &app
+  image: begom-coordinator-app:2.1.0
+  build: {context: ., target: app}
+  pull_policy: build
+  init: true
+  restart: unless-stopped
+  networks: [control, edge]
+  volumes: [state:/state]
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  logging: *logging
+  tmpfs: [/tmp]
+
+services:
+  initialize:
+    <<: *app
+    user: '0:0'
+    entrypoint: [/usr/local/bin/begomctl]
+    command: [prepare-service]
+    restart: 'no'
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
+    volumes: [state:/state, bao-data:/bao-data, grafana-data:/grafana-data, prometheus-data:/prometheus-data, loki-data:/loki-data]
+    environment:
+      BEGOM_PUBLIC_ORIGIN: ${BEGOM_PUBLIC_ORIGIN:-https://localhost:8443}
+
+  postgres:
+    image: begom-coordinator-postgres:18.6
+    build: {context: ., target: database}
+    pull_policy: build
+    restart: unless-stopped
+    networks: [control]
+    depends_on: {initialize: {condition: service_completed_successfully}}
+    environment:
+      BEGOM_SECRET_DIR: /state/profile/secrets
+      POSTGRES_USER: begom_admin
+      POSTGRES_DB: begom
+      POSTGRES_PASSWORD_FILE: /state/profile/secrets/postgres-password
+      POSTGRES_INITDB_ARGS: '--auth-host=scram-sha-256'
+    command: [postgres, -c, ssl=on, -c, ssl_cert_file=/state/profile/secrets/postgres.crt, -c, ssl_key_file=/state/profile/secrets/postgres.key, -c, ssl_min_protocol_version=TLSv1.3, -c, log_min_error_statement=panic, -c, log_parameter_max_length=0]
+    volumes: [state:/state:ro, postgres-data:/var/lib/postgresql]
+    healthcheck: {test: [CMD-SHELL, 'pg_isready -U begom_admin -d begom'], interval: 2s, timeout: 3s, retries: 30}
+
+  openbao:
+    image: quay.io/openbao/openbao:2.7.1@sha256:6d2b93856e3fcf7b18ad855a0b51eaba474dc8b79cf554379ea32034797d2acf
+    user: '10000:10000'
+    restart: unless-stopped
+    networks: [control, edge]
+    depends_on: {initialize: {condition: service_completed_successfully}}
+    command: [server, -config=/etc/openbao.hcl]
+    ports: ['${BEGOM_AGENT_BIND:-0.0.0.0}:8200:8200']
+    volumes: [state:/state:ro, bao-data:/bao/file, ./deploy/openbao/service.hcl:/etc/openbao.hcl:ro]
+    cap_drop: [ALL]
+
+  bootstrap:
+    <<: *app
+    user: '0:0'
+    entrypoint: [/usr/local/bin/begomctl]
+    command: [bao-init, --dir, /state/profile, --url, 'https://openbao:8200']
+    restart: 'no'
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
+    depends_on: {openbao: {condition: service_started}}
+
+  coordinator:
+    <<: *app
+    user: '10000:10000'
+    command: [--config, /state/profile/config/coordinator.json]
+    ports: ['${BEGOM_AGENT_BIND:-0.0.0.0}:8444:8444']
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
+      provisioner: {condition: service_healthy}
+    networks: [control, edge, provisioning]
+    environment: {BEGOM_PROVISIONER_URL: 'http://provisioner:8091'}
+    healthcheck: {test: [CMD, /usr/local/bin/begomctl, health], interval: 2s, timeout: 4s, retries: 40, start_period: 30s}
+
+  provisioner:
+    <<: *app
+    image: begom-coordinator-provisioner:2.1.0
+    build: {context: ., target: provisioner}
+    user: '0:0'
+    entrypoint: [/usr/local/bin/provisioner]
+    networks: [provisioning, edge]
+    volumes: [state:/state, /etc/machine-id:/host-machine-id:ro]
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE, FSETID]
+    depends_on: {bootstrap: {condition: service_completed_successfully}, nfs: {condition: service_healthy}}
+    healthcheck: {test: [CMD, /usr/local/bin/begomctl, health, --url, "http://127.0.0.1:8091/healthz"], interval: 3s, timeout: 4s, retries: 20}
+
+  nfs:
+    image: begom-coordinator-nfs:2.1.0
+    build: {context: ., dockerfile: deploy/nfs/Dockerfile}
+    pull_policy: build
+    restart: unless-stopped
+    privileged: true
+    networks: [edge]
+    ports: ['${BEGOM_AGENT_BIND:-0.0.0.0}:2049:2049']
+    volumes: [state:/state, nfs-recovery:/var/lib/nfs]
+    healthcheck: {test: [CMD, bash, -c, 'exec 3<>/dev/tcp/127.0.0.1/2049'], interval: 3s, timeout: 4s, retries: 20}
+    depends_on: {initialize: {condition: service_completed_successfully}}
+
+  nginx:
+    image: begom-coordinator-nginx:1.30.6
+    build: {context: ., dockerfile: deploy/nginx/Dockerfile}
+    pull_policy: build
+    restart: unless-stopped
+    networks: [control, edge]
+    ports: ['${BEGOM_WEB_BIND:-127.0.0.1}:${BEGOM_WEB_PORT:-8443}:8443']
+    depends_on: {coordinator: {condition: service_healthy}, grafana: {condition: service_started}}
+    volumes: [state:/state:ro, ./deploy/nginx/nginx-service.conf:/etc/nginx/nginx.conf:ro]
+
+  grafana:
+    image: grafana/grafana:13.2.4@sha256:dbbc38ea21103cefb50396340cd88afec779c7e070b0a7bf5a75b4ce46651d3f
+    restart: unless-stopped
+    networks: [control]
+    depends_on: {initialize: {condition: service_completed_successfully}}
+    environment:
+      GF_SERVER_ROOT_URL: ${BEGOM_PUBLIC_ORIGIN:-https://localhost:8443}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: 'true'
+      GF_AUTH_PROXY_ENABLED: 'true'
+      GF_AUTH_PROXY_HEADER_NAME: X-WEBAUTH-USER
+      GF_AUTH_PROXY_AUTO_SIGN_UP: 'true'
+      GF_AUTH_DISABLE_LOGIN_FORM: 'true'
+      GF_AUTH_BASIC_ENABLED: 'false'
+      GF_USERS_AUTO_ASSIGN_ORG_ROLE: Admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /state/profile/secrets/grafana-password
+    volumes: [state:/state:ro, grafana-data:/var/lib/grafana, ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro, ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro]
+
+  prometheus:
+    image: prom/prometheus:v3.15.1@sha256:fa3302279710be2f21a8301ec17a8b4f2301fd829bd113839b3b6b02b6f191a2
+    restart: unless-stopped
+    networks: [control]
+    depends_on: {initialize: {condition: service_completed_successfully}}
+    volumes: [state:/state:ro, prometheus-data:/prometheus, ./deploy/prometheus/service.yml:/etc/prometheus/prometheus.yml:ro]
+
+  loki:
+    image: grafana/loki:3.7.9@sha256:0db216b630ae1f348a1584c67f3cead8b4c1fc839169a39501db664744158e28
+    restart: unless-stopped
+    networks: [control]
+    command: [-config.file=/etc/loki/config.yml]
+    volumes: [loki-data:/loki, ./deploy/loki/config.yml:/etc/loki/config.yml:ro]
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.20.1@sha256:ac5ec343104fae0e2d84a27bb8d69b38430a11910c5382cad85d478d2bab713e
+    restart: unless-stopped
+    user: 999:999
+    networks:
+    - control
+    depends_on:
+      postgres:
+        condition: service_healthy
+    cap_drop:
+    - ALL
+    read_only: true
+    security_opt:
+    - no-new-privileges:true
+    environment:
+      DATA_SOURCE_URI: postgres:5432/begom?sslmode=verify-full&sslrootcert=/state/profile/secrets/ca.crt
+      DATA_SOURCE_USER: begom_metrics
+      DATA_SOURCE_PASS_FILE: /state/profile/secrets/metrics-db-password
+      PG_EXPORTER_COLLECTION_TIMEOUT: 600ms
+    command:
+    - --log.format=json
+    - --config.file=/etc/postgres-exporter.yml
+    volumes:
+    - state:/state:ro
+    - ./deploy/postgres/exporter.yml:/etc/postgres-exporter.yml:ro
+    mem_limit: 64m
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.5.3@sha256:85666e7fde7e253f1c6d978f9a961245df4c9cdb7677e1866d9bb28e8f9ee41d
+    restart: unless-stopped
+    networks:
+    - control
+    depends_on:
+      nginx:
+        condition: service_started
+    command:
+    - --nginx.scrape-uri=http://nginx:8081/nginx_status
+    - --log.format=json
+    cap_drop:
+    - ALL
+    read_only: true
+    security_opt:
+    - no-new-privileges:true
+    mem_limit: 32m
+  fluent-bit:
+    image: cr.fluentbit.io/fluent/fluent-bit:5.1.5@sha256:2740f387f6e68fab66d28e4fa6a853387b9cab6ffb4cb78958f69bba4eb0e7b4
+    user: 0:0
+    restart: unless-stopped
+    networks:
+    - control
+    - edge
+    ports:
+    - 127.0.0.1:${BEGOM_LOG_PORT:-24224}:24224
+    volumes:
+    - ./deploy/fluent-bit/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+    - ./deploy/fluent-bit/parsers.conf:/fluent-bit/etc/parsers.conf:ro
+    - ./deploy/fluent-bit/enrich.lua:/fluent-bit/etc/enrich.lua:ro
+    - fluent-buffer:/buffers
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+
+volumes:
+  state: {}
+  postgres-data: {}
+  bao-data: {}
+  grafana-data: {}
+  prometheus-data: {}
+  loki-data: {}
+  nfs-recovery: {}
+  fluent-buffer: {}
+networks:
+  control: {internal: true}
+  provisioning: {internal: true}
+  edge: {}
